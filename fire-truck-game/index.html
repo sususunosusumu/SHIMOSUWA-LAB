@@ -1,0 +1,1760 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>荷台の団員を振り落とすな！消防車・限界コーナリング</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #111827;
+      font-family: 'M PLUS Rounded 1c', sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    @keyframes sirenFlash {
+      0%, 100% { box-shadow: 0 0 24px rgba(239, 68, 68, 0.9); }
+      50% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.2); }
+    }
+    .siren-glow {
+      animation: sirenFlash 0.6s infinite;
+    }
+    @keyframes tumbleFall {
+      0% { transform: translateY(-20px) rotate(0deg) scale(0.8); opacity: 0; }
+      20% { opacity: 1; }
+      100% { transform: translateY(65px) rotate(540deg) scale(1.1); opacity: 0; }
+    }
+    .fall-wipe-anim {
+      animation: tumbleFall 1.3s ease-in forwards;
+    }
+  </style>
+</head>
+<body class="relative w-full h-full bg-gray-900 text-white">
+
+  <!-- ゲーム描画キャンバス -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- 上部HUD（プレイ中表示） -->
+  <div id="hudTop" class="hidden pointer-events-none absolute top-0 left-0 w-full p-2 sm:p-4 flex flex-col gap-2 z-10">
+    <div class="flex items-start justify-between gap-2">
+      <!-- 残り距離 & タイム -->
+      <div class="bg-gray-900/85 backdrop-blur-md border-2 border-red-500/70 rounded-2xl px-3 py-2 shadow-lg flex items-center gap-3 sm:gap-5">
+        <div>
+          <div class="text-[10px] sm:text-xs text-red-300 font-bold">火災現場まで</div>
+          <div class="text-lg sm:text-2xl font-black text-white leading-tight">
+            <span id="distRemaining">1000</span><span class="text-xs sm:text-sm ml-0.5 text-yellow-300">m</span>
+          </div>
+        </div>
+        <div class="h-8 w-[1px] bg-gray-700"></div>
+        <div>
+          <div class="text-[10px] sm:text-xs text-amber-300 font-bold">制限時間</div>
+          <div id="timerDisplay" class="text-lg sm:text-2xl font-black text-amber-400 leading-tight">3:00.0</div>
+        </div>
+        <div class="h-8 w-[1px] bg-gray-700"></div>
+        <div>
+          <div class="text-[10px] sm:text-xs text-sky-300 font-bold">速度</div>
+          <div class="text-lg sm:text-2xl font-black text-sky-400 leading-tight">
+            <span id="speedDisplay">0</span><span class="text-xs ml-0.5">km/h</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 荷台団員ステータス -->
+      <div class="bg-gray-900/85 backdrop-blur-md border-2 border-amber-400/70 rounded-2xl px-3 py-2 shadow-lg flex flex-col items-end">
+        <div class="text-[10px] sm:text-xs text-amber-200 font-bold mb-1">荷台団員（残り <span id="crewAliveCount" class="text-yellow-300 text-sm">3</span>/3人）</div>
+        <div id="crewHudList" class="flex gap-1.5 sm:gap-2"></div>
+      </div>
+    </div>
+
+    <!-- 次の交差点ナビゲーションバナー -->
+    <div id="navBanner" class="self-center bg-amber-500/95 text-gray-950 border-2 border-white rounded-2xl px-4 py-1.5 shadow-xl flex items-center gap-2 transition-all">
+      <span id="navIcon" class="text-xl sm:text-2xl font-black">⬆️</span>
+      <span id="navText" class="text-sm sm:text-base font-black tracking-wide">直進！現場へ急行せよ！</span>
+    </div>
+
+    <!-- 助手席の隊長掛け声カットイン -->
+    <div id="chiefCallout" class="hidden self-center bg-red-900/95 border-2 border-yellow-400 rounded-2xl px-4 py-2 shadow-2xl flex items-center gap-3 max-w-md transition-all">
+      <div class="w-10 h-10 rounded-full bg-yellow-400 text-red-900 font-black flex items-center justify-center text-lg shrink-0 border-2 border-white">隊長</div>
+      <div class="text-xs sm:text-sm font-extrabold text-white" id="chiefCalloutText">「現場まであと800m！カーブは減速しろ！」</div>
+    </div>
+  </div>
+
+  <!-- 団員落下時の画面端ワイプアニメーション -->
+  <div id="fallWipeContainer" class="pointer-events-none absolute right-3 top-1/3 z-20 flex flex-col items-end gap-2"></div>
+
+  <!-- 下部操作インジケーター（ハンドル＆スロットル表示） -->
+  <div id="hudBottom" class="hidden pointer-events-none absolute bottom-3 left-0 w-full px-4 flex items-end justify-between z-10">
+    <!-- 左下：ハンドル角度インジケーター -->
+    <div class="bg-gray-900/80 backdrop-blur-sm border border-gray-600 rounded-2xl p-2.5 flex flex-col items-center shadow-lg">
+      <div id="wheelVisual" class="w-14 h-14 sm:w-16 sm:h-16 rounded-full border-4 border-gray-300 relative flex items-center justify-center transition-transform duration-75">
+        <div class="w-full h-1.5 bg-gray-300"></div>
+        <div class="w-1.5 h-1/2 bg-gray-300 absolute bottom-0"></div>
+        <div class="w-3 h-3 rounded-full bg-red-500 absolute"></div>
+        <div class="w-2 h-2.5 bg-yellow-400 absolute -top-1 rounded-xs"></div>
+      </div>
+      <span class="text-[10px] text-gray-300 font-bold mt-1">左右ドラッグで旋回</span>
+    </div>
+
+    <!-- 中央：操作ガイド -->
+    <div class="hidden sm:block bg-gray-900/75 border border-gray-700 rounded-full px-4 py-1.5 text-xs text-gray-200 font-bold">
+      画面をドラッグ：⬆️加速 / ⬇️ブレーキ / ⬅️➡️ハンドル
+    </div>
+
+    <!-- 右下：アクセル・ブレーキバー -->
+    <div class="bg-gray-900/80 backdrop-blur-sm border border-gray-600 rounded-2xl p-2.5 flex items-center gap-2 shadow-lg">
+      <div class="flex flex-col items-center">
+        <span class="text-[9px] text-emerald-300 font-bold">ACCEL</span>
+        <div class="w-4 h-16 bg-gray-800 rounded-full overflow-hidden flex flex-col justify-end border border-gray-600">
+          <div id="accelBar" class="w-full bg-emerald-400 transition-all duration-75" style="height: 0%"></div>
+        </div>
+      </div>
+      <div class="flex flex-col items-center">
+        <span class="text-[9px] text-rose-300 font-bold">BRAKE</span>
+        <div class="w-4 h-16 bg-gray-800 rounded-full overflow-hidden flex flex-col justify-end border border-gray-600">
+          <div id="brakeBar" class="w-full bg-rose-500 transition-all duration-75" style="height: 0%"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- イントロ出動演出中のバナー＆スキップボタン -->
+  <div id="introOverlay" class="hidden absolute inset-0 pointer-events-none flex flex-col justify-between p-4 sm:p-8 z-20">
+    <div class="self-center bg-red-700/95 border-4 border-yellow-300 rounded-3xl px-6 py-4 shadow-2xl text-center max-w-lg siren-glow">
+      <div class="text-yellow-300 font-black text-xs sm:text-sm tracking-widest mb-1">🚨 消防団 指令入電 🚨</div>
+      <div id="introMessage" class="text-white font-black text-lg sm:text-2xl leading-snug">
+        「火災発生！第4分団、屯所より直ちに出動せよ！」
+      </div>
+    </div>
+    <div class="self-end pointer-events-auto">
+      <button id="skipIntroBtn" class="bg-gray-900/90 hover:bg-gray-800 text-white border-2 border-gray-400 rounded-full px-5 py-2.5 text-sm font-black shadow-lg active:scale-95 transition">
+        スキップして発進 ▶▶
+      </button>
+    </div>
+  </div>
+
+  <!-- タイトル画面モーダル -->
+  <div id="startScreen" class="absolute inset-0 bg-gray-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30">
+    <div class="bg-gradient-to-b from-red-900 to-gray-900 border-4 border-red-500 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl">
+      <div class="inline-block bg-yellow-400 text-red-950 font-black text-xs px-3 py-1 rounded-full mb-3">
+        🚒 限界コーナリング物理アクション
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-black text-white leading-tight mb-2">
+        荷台の団員を振り落とすな！<br/>
+        <span class="text-yellow-300">消防車・限界コーナリング</span>
+      </h1>
+      <p class="text-xs sm:text-sm text-gray-200 mb-5 leading-relaxed">
+        消防団の屯所から火災現場へ急行せよ！<br/>
+        スピードを出しすぎたまま急ハンドルを切ったり、段差に突っ込むと<span class="text-amber-300 font-bold">遠心力ゲージ</span>が限界突破して後ろの団員3人が振り落とされます！
+      </p>
+
+      <div class="bg-gray-950/70 rounded-2xl p-3.5 mb-6 text-left text-xs sm:text-sm space-y-2 border border-red-500/40">
+        <div class="font-bold text-yellow-300">🎮 操作方法（スマホ・PC共通）</div>
+        <div>・画面のどこでも<span class="text-emerald-300 font-bold">ドラッグ／スワイプ</span>して運転！</div>
+        <div>・<span class="text-sky-300 font-bold">左右スライド</span>：ハンドル旋回（離すと直進）</div>
+        <div>・<span class="text-emerald-300 font-bold">上スライド</span>：アクセル加速 ／ <span class="text-rose-400 font-bold">下スライド</span>：急ブレーキ</div>
+        <div class="text-[11px] text-gray-400">※PCキーボードの矢印キー / WASDでも操作できます</div>
+      </div>
+
+      <button id="startBtn" class="w-full py-4 bg-gradient-to-r from-red-600 via-red-500 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white font-black text-lg sm:text-xl rounded-2xl shadow-xl border-2 border-yellow-300 active:scale-95 transition cursor-pointer">
+        🚨 緊急出動する！
+      </button>
+    </div>
+  </div>
+
+  <!-- リザルト画面モーダル -->
+  <div id="resultScreen" class="hidden absolute inset-0 bg-gray-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30">
+    <div class="bg-gradient-to-b from-gray-800 to-gray-950 border-4 border-amber-400 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl">
+      <div id="resultBadge" class="inline-block bg-amber-400 text-gray-950 font-black text-xs px-3 py-1 rounded-full mb-2">
+        MISSION RESULT
+      </div>
+      <h2 id="resultTitle" class="text-2xl sm:text-3xl font-black text-white mb-2">火災現場に到着！</h2>
+      <p id="resultDesc" class="text-xs sm:text-sm text-gray-300 mb-5">全団員を乗せたまま見事な運転で現場へ急行した！</p>
+
+      <div class="bg-gray-900/90 rounded-2xl p-4 mb-6 space-y-2.5 border border-gray-700 text-sm">
+        <div class="flex justify-between">
+          <span class="text-gray-400">生還した荷台団員</span>
+          <span id="resCrew" class="font-black text-yellow-300">3 / 3 人</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-400">残りタイム</span>
+          <span id="resTime" class="font-black text-emerald-400">1:45.2</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-400">総合評価ランク</span>
+          <span id="resRank" class="font-black text-2xl text-amber-400">S ランク</span>
+        </div>
+      </div>
+
+      <button id="retryBtn" class="w-full py-3.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-gray-950 font-black text-lg rounded-2xl shadow-xl border-2 border-white active:scale-95 transition cursor-pointer">
+        🔄 もう一度出動する
+      </button>
+    </div>
+  </div>
+
+<script>
+// ==========================================
+// 1. Web Audio API 消防車リアルサイレン＆効果音
+// ==========================================
+class FireSoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.sirenOsc = null;
+    this.sirenGain = null;
+    this.sirenActive = false;
+    this.sirenPhase = 0;
+    this.bellTimer = 0;
+  }
+
+  init() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  startSiren() {
+    this.init();
+    if (!this.ctx || this.sirenActive) return;
+    try {
+      this.sirenOsc = this.ctx.createOscillator();
+      this.sirenGain = this.ctx.createGain();
+      this.sirenOsc.type = 'sawtooth';
+      this.sirenOsc.frequency.value = 440;
+
+      // 柔らかい音質にするローパスフィルタ
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1100;
+
+      this.sirenGain.gain.value = 0.045;
+      this.sirenOsc.connect(filter);
+      filter.connect(this.sirenGain);
+      this.sirenGain.connect(this.ctx.destination);
+      this.sirenOsc.start();
+      this.sirenActive = true;
+      this.sirenPhase = 0;
+      this.bellTimer = 0.4;
+    } catch (e) {}
+  }
+
+  stopSiren() {
+    if (this.sirenOsc) {
+      try {
+        this.sirenOsc.stop();
+        this.sirenOsc.disconnect();
+      } catch (e) {}
+      this.sirenOsc = null;
+    }
+    this.sirenActive = false;
+  }
+
+  updateSiren(dt) {
+    if (!this.sirenActive || !this.ctx || !this.sirenOsc) return;
+    // 日本の消防車特有の「ウーーー」という唸りサイクル（約3.6秒周期）
+    this.sirenPhase = (this.sirenPhase + dt) % 3.6;
+    let freq = 420;
+    let vol = 0.045;
+    if (this.sirenPhase < 1.3) {
+      // 低い唸りから高く立ち上がる
+      const t = this.sirenPhase / 1.3;
+      freq = 390 + Math.sin(t * Math.PI * 0.5) * 330;
+      vol = 0.035 + t * 0.025;
+    } else if (this.sirenPhase < 2.3) {
+      // 高音維持
+      freq = 720;
+      vol = 0.06;
+    } else {
+      // 余韻を残して下がる
+      const t = (this.sirenPhase - 2.3) / 1.3;
+      freq = 720 - t * 330;
+      vol = 0.06 * (1 - t * 0.65);
+    }
+    this.sirenOsc.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.04);
+    this.sirenGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.04);
+
+    // 警鐘音（カン・カン！）
+    this.bellTimer -= dt;
+    if (this.bellTimer <= 0) {
+      this.playBell();
+      this.bellTimer = 1.8;
+    }
+  }
+
+  playBell() {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      [1320, 1980].forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now);
+        gain.gain.setValueAtTime(idx === 0 ? 0.06 : 0.025, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.46);
+      });
+    } catch (e) {}
+  }
+
+  playBump() {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch (e) {}
+  }
+
+  playFall() {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.55);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    } catch (e) {}
+  }
+
+  playAngry() {
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.setValueAtTime(165, now + 0.12);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } catch (e) {}
+  }
+}
+
+const sound = new FireSoundEngine();
+
+// ==========================================
+// 2. ゲーム状態 & 定数定義
+// ==========================================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const ROAD_HALF_WIDTH = 105; // 余裕を持って追い越しできる広めの道路幅
+const INITIAL_TIME = 180.0;  // 制限時間 3分（180秒）
+
+const gameState = {
+  mode: 'START', // 'START' | 'INTRO' | 'PLAYING' | 'RESULT'
+  timeLeft: INITIAL_TIME,
+  distanceTraveled: 0,
+  camAngle: 0,
+  cameraShake: 0,
+  introTimer: 0,
+  introCrewBoarded: [false, false, false],
+  lastCalloutMilestone: 1000,
+  calloutTimer: 0
+};
+
+const truck = {
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  speed: 0,
+  maxSpeed: 540,
+  angle: 0,           // 0 = 北(+Y上), +PI/2 = 東(+X右), -PI/2 = 西(-X左)
+  angularVelocity: 0,
+  steerInput: 0,      // -1(左) ～ +1(右)
+  throttleInput: 0,   // -1(ブレーキ) ～ +1(アクセル)
+  lateralG: 0,
+  bounceZ: 0,
+  bounceVel: 0
+};
+
+// 荷台の団員3人（左・中央・右）
+let crewMembers = [];
+let roadSegments = [];
+let turnPrompts = [];
+let buildings = [];
+let bumps = [];
+let trafficCars = [];
+let pedestrians = [];
+let tireSmokes = [];
+let fallenCrewAnim = [];
+let floatingTexts = [];
+
+// 入力状態
+let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let rawDragX = 0;
+let rawDragY = 0;
+const keysPressed = {};
+
+// ==========================================
+// 3. キャンバスリサイズ処理
+// ==========================================
+function resizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = window.innerWidth * dpr;
+  canvas.height = window.innerHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// ==========================================
+// 4. コース＆エンティティ初期化
+// ==========================================
+function initCrew() {
+  crewMembers = [
+    { id: 0, name: '佐藤', slotX: -12, slotY: -18, gauge: 0, leanX: 0, alive: true, color: '#38bdf8' },
+    { id: 1, name: '鈴木', slotX: 0,   slotY: -26, gauge: 0, leanX: 0, alive: true, color: '#facc15' },
+    { id: 2, name: '高橋', slotX: 12,  slotY: -18, gauge: 0, leanX: 0, alive: true, color: '#4ade80' }
+  ];
+}
+
+function generateCourse() {
+  roadSegments = [];
+  turnPrompts = [];
+  buildings = [];
+  bumps = [];
+  trafficCars = [];
+  pedestrians = [];
+
+  // 交差点（右折・左折）を含む市街地ルートを生成
+  // 画面上向き(+Y)を基準として、右折は +X 方向、左折は -X 方向へ進む座標系に統一
+  const plan = [
+    { dirX: 0,  dirY: 1, len: 1400, turn: 'RIGHT' },
+    { dirX: 1,  dirY: 0, len: 1300, turn: 'LEFT' },
+    { dirX: 0,  dirY: 1, len: 1500, turn: 'LEFT' },
+    { dirX: -1, dirY: 0, len: 1300, turn: 'RIGHT' },
+    { dirX: 0,  dirY: 1, len: 1600, turn: 'RIGHT' },
+    { dirX: 1,  dirY: 0, len: 1400, turn: 'LEFT' },
+    { dirX: 0,  dirY: 1, len: 1500, turn: 'GOAL' }
+  ];
+
+  let curX = 0;
+  let curY = 0;
+  let accDist = 0;
+  const buildingColors = ['#3b4252', '#434c5e', '#4c566a', '#5e4b56', '#4a5568', '#2d3748'];
+
+  plan.forEach((step, idx) => {
+    const startX = curX;
+    const startY = curY;
+    const endX = curX + step.dirX * step.len;
+    const endY = curY + step.dirY * step.len;
+    // angle=0 で +Y(上), angle=+PI/2 で +X(右), angle=-PI/2 で -X(左)
+    const angle = Math.atan2(step.dirX, step.dirY);
+
+    roadSegments.push({
+      index: idx,
+      startX, startY,
+      endX, endY,
+      dirX: step.dirX,
+      dirY: step.dirY,
+      len: step.len,
+      startDist: accDist,
+      endDist: accDist + step.len,
+      angle,
+      turn: step.turn
+    });
+
+    if (step.turn === 'RIGHT' || step.turn === 'LEFT') {
+      turnPrompts.push({
+        x: endX,
+        y: endY,
+        dirX: step.dirX,
+        dirY: step.dirY,
+        angle,
+        turn: step.turn,
+        dist: accDist + step.len
+      });
+    }
+
+    // 進行方向に対する右ベクトル (dirY, -dirX)
+    const rightVecX = step.dirY;
+    const rightVecY = -step.dirX;
+    const numBlocks = Math.floor(step.len / 240);
+
+    for (let b = 1; b < numBlocks; b++) {
+      const t = b / numBlocks;
+      const bx = startX + step.dirX * (step.len * t);
+      const by = startY + step.dirY * (step.len * t);
+
+      // 左右の建物
+      [-1, 1].forEach((side) => {
+        if (idx === 0 && b <= 1) return; // 屯所スペースは空ける
+        const offset = ROAD_HALF_WIDTH + 95 + Math.random() * 25;
+        buildings.push({
+          x: bx + rightVecX * side * offset,
+          y: by + rightVecY * side * offset,
+          w: 110 + Math.random() * 45,
+          h: 110 + Math.random() * 45,
+          color: buildingColors[(idx + b + (side > 0 ? 1 : 0)) % buildingColors.length]
+        });
+      });
+
+      // 段差（減速帯）
+      if (b === Math.floor(numBlocks / 2) && idx > 0) {
+        bumps.push({
+          x: bx,
+          y: by,
+          dirX: step.dirX,
+          dirY: step.dirY,
+          angle,
+          cooldown: 0
+        });
+      }
+
+      // 歩道の歩行者
+      if (b % 2 === 1 && !(idx === 0 && b === 1)) {
+        const side = (b + idx) % 2 === 0 ? 1 : -1;
+        const walkOffset = ROAD_HALF_WIDTH + 18;
+        pedestrians.push({
+          x: bx + rightVecX * side * walkOffset,
+          y: by + rightVecY * side * walkOffset,
+          vx: step.dirX * 26 * (b % 3 === 0 ? -1 : 1),
+          vy: step.dirY * 26 * (b % 3 === 0 ? -1 : 1),
+          angryTimer: 0,
+          hitCooldown: 0,
+          shirtColor: ['#63b3ed', '#f6ad55', '#68d391', '#f687b3', '#faf089'][(idx + b) % 5]
+        });
+      }
+    }
+
+    // 対向車 & ハザードを焚いて左路肩へ避ける一般車（日本の左側通行）
+    if (step.len >= 1200) {
+      // ハザード譲り車（左車線 = -rightVec 側に配置し、さらに左路肩へ寄る）
+      const yieldT = idx === 0 ? 0.62 : 0.45;
+      const yx = startX + step.dirX * (step.len * yieldT);
+      const yy = startY + step.dirY * (step.len * yieldT);
+      const leftLaneOffset = -ROAD_HALF_WIDTH * 0.42;
+      trafficCars.push({
+        type: 'YIELD',
+        x: yx + rightVecX * leftLaneOffset,
+        y: yy + rightVecY * leftLaneOffset,
+        baseX: yx,
+        baseY: yy,
+        rightVecX,
+        rightVecY,
+        dirX: step.dirX,
+        dirY: step.dirY,
+        angle,
+        speed: 140,
+        pulledOver: false,
+        pullProgress: 0,
+        color: ['#cbd5e0', '#63b3ed', '#ecc94b', '#a0aec0'][idx % 4]
+      });
+
+      // 対向車（右側の対向車線 = +rightVec 側から手前へ走行）
+      if (idx >= 1) {
+        const oncT = 0.72;
+        const ox = startX + step.dirX * (step.len * oncT);
+        const oy = startY + step.dirY * (step.len * oncT);
+        const rightLaneOffset = ROAD_HALF_WIDTH * 0.44;
+        trafficCars.push({
+          type: 'ONCOMING',
+          x: ox + rightVecX * rightLaneOffset,
+          y: oy + rightVecY * rightLaneOffset,
+          dirX: -step.dirX,
+          dirY: -step.dirY,
+          angle: angle + Math.PI,
+          speed: 230,
+          color: ['#e2e8f0', '#90cdf4', '#feb2b2'][idx % 3]
+        });
+      }
+    }
+
+    curX = endX;
+    curY = endY;
+    accDist += step.len;
+  });
+
+  window.ACTUAL_COURSE_LENGTH = accDist;
+  window.GOAL_POS = { x: curX, y: curY };
+}
+
+function resetGameVariables() {
+  initCrew();
+  generateCourse();
+
+  truck.x = 0;
+  truck.y = 40;
+  truck.vx = 0;
+  truck.vy = 0;
+  truck.speed = 0;
+  truck.angle = 0;
+  truck.angularVelocity = 0;
+  truck.steerInput = 0;
+  truck.throttleInput = 0;
+  truck.lateralG = 0;
+  truck.bounceZ = 0;
+  truck.bounceVel = 0;
+
+  gameState.timeLeft = INITIAL_TIME;
+  gameState.distanceTraveled = 0;
+  gameState.camAngle = 0;
+  gameState.cameraShake = 0;
+  gameState.introTimer = 0;
+  gameState.introCrewBoarded = [false, false, false];
+  gameState.lastCalloutMilestone = 1000;
+  gameState.calloutTimer = 0;
+
+  tireSmokes = [];
+  fallenCrewAnim = [];
+  floatingTexts = [];
+  isDragging = false;
+  rawDragX = 0;
+  rawDragY = 0;
+
+  document.getElementById('fallWipeContainer').innerHTML = '';
+  document.getElementById('chiefCallout').classList.add('hidden');
+  updateCrewHUD();
+}
+
+// ==========================================
+// 5. イントロ＆ゲーム開始フロー
+// ==========================================
+function startIntroSequence() {
+  resetGameVariables();
+  sound.startSiren();
+  gameState.mode = 'INTRO';
+  gameState.introTimer = 0;
+
+  document.getElementById('startScreen').classList.add('hidden');
+  document.getElementById('resultScreen').classList.add('hidden');
+  document.getElementById('hudTop').classList.add('hidden');
+  document.getElementById('hudBottom').classList.add('hidden');
+  document.getElementById('introOverlay').classList.remove('hidden');
+  document.getElementById('introMessage').textContent = '「火災発生！第4分団、屯所より直ちに出動せよ！」';
+}
+
+function beginPlayingFromIntro() {
+  if (gameState.mode === 'PLAYING') return;
+  gameState.mode = 'PLAYING';
+  gameState.introCrewBoarded = [true, true, true];
+  truck.speed = 160; // 初速をつけてスムーズに道路へ合流
+
+  document.getElementById('introOverlay').classList.add('hidden');
+  document.getElementById('hudTop').classList.remove('hidden');
+  document.getElementById('hudBottom').classList.remove('hidden');
+  triggerChiefCallout('「出動完了！現場まで残り1000m！カーブは減速しろ！」');
+}
+
+function triggerChiefCallout(text) {
+  const el = document.getElementById('chiefCallout');
+  const txt = document.getElementById('chiefCalloutText');
+  txt.textContent = text;
+  el.classList.remove('hidden');
+  gameState.calloutTimer = 3.8;
+}
+
+function triggerFallWipeAnimation(memberName, remainingCount) {
+  const container = document.getElementById('fallWipeContainer');
+  const card = document.createElement('div');
+  card.className = 'bg-red-900/95 border-2 border-yellow-300 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-2 fall-wipe-anim';
+  card.innerHTML = `
+    <span class="text-2xl">🤸‍♂️💨</span>
+    <div class="text-left">
+      <div class="text-xs font-black text-yellow-300">うわぁぁ〜！${memberName}が落下！</div>
+      <div class="text-[11px] text-white font-bold">残り団員：${remainingCount}人</div>
+    </div>
+  `;
+  container.appendChild(card);
+  setTimeout(() => {
+    if (card.parentNode) card.parentNode.removeChild(card);
+  }, 1400);
+}
+
+// ==========================================
+// 6. マウス・タッチ・キーボード入力制御
+// ==========================================
+function handlePointerDown(clientX, clientY) {
+  if (gameState.mode !== 'PLAYING') return;
+  isDragging = true;
+  dragStartX = clientX;
+  dragStartY = clientY;
+  rawDragX = 0;
+  rawDragY = 0;
+}
+
+function handlePointerMove(clientX, clientY) {
+  if (!isDragging || gameState.mode !== 'PLAYING') return;
+  rawDragX = clientX - dragStartX;
+  rawDragY = clientY - dragStartY;
+}
+
+function handlePointerUp() {
+  isDragging = false;
+  rawDragX = 0;
+  rawDragY = 0;
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  handlePointerDown(e.clientX, e.clientY);
+});
+window.addEventListener('mousemove', (e) => {
+  handlePointerMove(e.clientX, e.clientY);
+});
+window.addEventListener('mouseup', handlePointerUp);
+
+canvas.addEventListener('touchstart', (e) => {
+  if (e.target.tagName === 'BUTTON') return;
+  e.preventDefault();
+  if (e.touches.length > 0) {
+    handlePointerDown(e.touches[0].clientX, e.touches[0].clientY);
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (e.touches.length > 0) {
+    handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+  }
+}, { passive: false });
+
+window.addEventListener('touchend', handlePointerUp);
+window.addEventListener('touchcancel', handlePointerUp);
+
+window.addEventListener('keydown', (e) => {
+  keysPressed[e.code] = true;
+});
+window.addEventListener('keyup', (e) => {
+  keysPressed[e.code] = false;
+});
+
+function processInputs(dt) {
+  let targetSteer = 0;
+  let targetThrottle = 0;
+
+  if (isDragging) {
+    // 左右スライド（デッドゾーン12px、最大120pxでフル舵角）
+    const deadX = 12;
+    const maxDragX = 120;
+    if (Math.abs(rawDragX) > deadX) {
+      const normX = Math.max(-1, Math.min(1, (Math.abs(rawDragX) - deadX) / (maxDragX - deadX)));
+      // 中央付近は穏やかに曲がる非線形カーブ
+      targetSteer = Math.sign(rawDragX) * Math.pow(normX, 1.35);
+    }
+
+    // 上下スライド（上ドラッグで緩やかな加速、下ドラッグで強力なブレーキ）
+    if (rawDragY < -20) {
+      // 上方向（アクセル）
+      const normUp = Math.min(1, (-rawDragY - 20) / 140);
+      targetThrottle = Math.pow(normUp, 1.45);
+    } else if (rawDragY > 14) {
+      // 下方向（ブレーキ）
+      const normDown = Math.min(1, (rawDragY - 14) / 90);
+      targetThrottle = -normDown;
+    }
+  } else {
+    // キーボード操作フォールバック
+    if (keysPressed['ArrowLeft'] || keysPressed['KeyA']) targetSteer -= 0.85;
+    if (keysPressed['ArrowRight'] || keysPressed['KeyD']) targetSteer += 0.85;
+    if (keysPressed['ArrowUp'] || keysPressed['KeyW']) targetThrottle += 0.85;
+    if (keysPressed['ArrowDown'] || keysPressed['KeyS']) targetThrottle -= 1.0;
+  }
+
+  // ハンドル・ペダル応答のスムージング
+  const steerLerp = isDragging ? 14 : 18;
+  truck.steerInput += (targetSteer - truck.steerInput) * Math.min(1, dt * steerLerp);
+  if (Math.abs(truck.steerInput) < 0.005) truck.steerInput = 0;
+
+  truck.throttleInput += (targetThrottle - truck.throttleInput) * Math.min(1, dt * 12);
+  if (Math.abs(truck.throttleInput) < 0.005) truck.throttleInput = 0;
+
+  // UIインジケーター反映
+  const wheelEl = document.getElementById('wheelVisual');
+  if (wheelEl) {
+    wheelEl.style.transform = `rotate(${(truck.steerInput * 110).toFixed(1)}deg)`;
+  }
+  const accelBar = document.getElementById('accelBar');
+  const brakeBar = document.getElementById('brakeBar');
+  if (accelBar && brakeBar) {
+    accelBar.style.height = `${Math.max(0, truck.throttleInput * 100).toFixed(0)}%`;
+    brakeBar.style.height = `${Math.max(0, -truck.throttleInput * 100).toFixed(0)}%`;
+  }
+}
+
+// ==========================================
+// 7. メイン物理＆ゲームロジック更新
+// ==========================================
+function update(dt) {
+  sound.updateSiren(dt);
+
+  if (gameState.cameraShake > 0) {
+    gameState.cameraShake = Math.max(0, gameState.cameraShake - dt * 28);
+  }
+
+  // --- イントロ演出モード ---
+  if (gameState.mode === 'INTRO') {
+    gameState.introTimer += dt;
+    if (gameState.introTimer > 0.7) gameState.introCrewBoarded[0] = true;
+    if (gameState.introTimer > 1.3) gameState.introCrewBoarded[1] = true;
+    if (gameState.introTimer > 1.9) {
+      gameState.introCrewBoarded[2] = true;
+      document.getElementById('introMessage').textContent = '「全員乗車完了！サイレン吹鳴、発進！！」';
+    }
+    if (gameState.introTimer > 2.4) {
+      truck.y += 140 * dt;
+    }
+    if (gameState.introTimer >= 3.4) {
+      beginPlayingFromIntro();
+    }
+    return;
+  }
+
+  if (gameState.mode !== 'PLAYING') return;
+
+  // 制限時間カウントダウン
+  gameState.timeLeft = Math.max(0, gameState.timeLeft - dt);
+  if (gameState.timeLeft <= 0) {
+    endGame(false, '時間切れ！火災現場への到着が間に合わなかった…');
+    return;
+  }
+
+  // 隊長掛け声タイマー
+  if (gameState.calloutTimer > 0) {
+    gameState.calloutTimer -= dt;
+    if (gameState.calloutTimer <= 0) {
+      document.getElementById('chiefCallout').classList.add('hidden');
+    }
+  }
+
+  // 入力処理
+  processInputs(dt);
+
+  // アクセル・ブレーキによる速度更新（アクセルは緩やかに、ブレーキは鋭く）
+  if (truck.throttleInput > 0) {
+    truck.speed += truck.throttleInput * 195 * dt;
+  } else if (truck.throttleInput < 0) {
+    truck.speed += truck.throttleInput * 480 * dt;
+  } else {
+    // 自然減速（エンジンブレーキ）
+    truck.speed = Math.max(0, truck.speed - 42 * dt);
+  }
+  truck.speed = Math.max(0, Math.min(truck.maxSpeed, truck.speed));
+
+  // ステアリング旋回（右ハンドル steerInput > 0 で右旋回 angle > 0、左ハンドルで左旋回 angle < 0）
+  const speedFactor = Math.min(1, truck.speed / 180);
+  const turnRate = truck.steerInput * 2.15 * speedFactor;
+  truck.angularVelocity = turnRate;
+  truck.angle += truck.angularVelocity * dt;
+
+  // 進行方向ベクトル（angle=0 で +Y(上)、angle=+PI/2 で +X(右)、angle=-PI/2 で -X(左)）
+  const forwardX = Math.sin(truck.angle);
+  const forwardY = Math.cos(truck.angle);
+  const rightX = Math.cos(truck.angle);
+  const rightY = -Math.sin(truck.angle);
+
+  // 慣性ドリフト物理
+  const targetVx = forwardX * truck.speed;
+  const targetVy = forwardY * truck.speed;
+  const grip = 5.4;
+  truck.vx += (targetVx - truck.vx) * Math.min(1, dt * grip);
+  truck.vy += (targetVy - truck.vy) * Math.min(1, dt * grip);
+
+  truck.x += truck.vx * dt;
+  truck.y += truck.vy * dt;
+
+  // 遠心力（横G）の算出
+  const lateralSpeed = truck.vx * rightX + truck.vy * rightY;
+  const centrifugal = (truck.speed * truck.angularVelocity) / 480 + lateralSpeed / 190;
+  truck.lateralG += (centrifugal - truck.lateralG) * Math.min(1, dt * 10);
+
+  // 段差ジャンプ上下バウンド
+  if (truck.bounceZ > 0 || truck.bounceVel !== 0) {
+    truck.bounceZ += truck.bounceVel * dt;
+    truck.bounceVel -= 68 * dt;
+    if (truck.bounceZ <= 0) {
+      truck.bounceZ = 0;
+      truck.bounceVel = 0;
+    }
+  }
+
+  // 消防車を中心に据え、車両の向きに合わせて道全体が滑らかに回転追従
+  let angleDiff = truck.angle - gameState.camAngle;
+  while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+  while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+  gameState.camAngle += angleDiff * Math.min(1, dt * 9.5);
+
+  // 道路上の最寄りセグメント＆進行距離を計算
+  let minLineDist = Infinity;
+  let closestSeg = roadSegments[0];
+  let bestProjDist = 0;
+
+  roadSegments.forEach((seg) => {
+    const dx = seg.endX - seg.startX;
+    const dy = seg.endY - seg.startY;
+    const segLenSq = dx * dx + dy * dy;
+    let t = ((truck.x - seg.startX) * dx + (truck.y - seg.startY) * dy) / segLenSq;
+    t = Math.max(0, Math.min(1, t));
+    const projX = seg.startX + t * dx;
+    const projY = seg.startY + t * dy;
+    const dist = Math.hypot(truck.x - projX, truck.y - projY);
+    if (dist < minLineDist) {
+      minLineDist = dist;
+      closestSeg = seg;
+      bestProjDist = seg.startDist + t * seg.len;
+    }
+  });
+
+  gameState.distanceTraveled = Math.max(gameState.distanceTraveled, bestProjDist);
+
+  // 道路外（歩道・壁）への接触・減速ペナルティ
+  if (minLineDist > ROAD_HALF_WIDTH + 6) {
+    truck.speed *= Math.pow(0.25, dt);
+    gameState.cameraShake = Math.max(gameState.cameraShake, 6);
+    // 道路側へ押し戻す
+    const segCenterX = closestSeg.startX + closestSeg.dirX * Math.max(0, Math.min(closestSeg.len, (truck.x - closestSeg.startX) * closestSeg.dirX + (truck.y - closestSeg.startY) * closestSeg.dirY));
+    const segCenterY = closestSeg.startY + closestSeg.dirY * Math.max(0, Math.min(closestSeg.len, (truck.x - closestSeg.startX) * closestSeg.dirX + (truck.y - closestSeg.startY) * closestSeg.dirY));
+    const pushX = segCenterX - truck.x;
+    const pushY = segCenterY - truck.y;
+    const pushLen = Math.hypot(pushX, pushY) || 1;
+    truck.x += (pushX / pushLen) * 140 * dt;
+    truck.y += (pushY / pushLen) * 140 * dt;
+  }
+
+  // ドリフト白煙エフェクト
+  if (Math.abs(truck.lateralG) > 0.72 && truck.speed > 170 && Math.random() < 0.65) {
+    tireSmokes.push({
+      x: truck.x - forwardX * 28 + (Math.random() - 0.5) * 24,
+      y: truck.y - forwardY * 28 + (Math.random() - 0.5) * 24,
+      r: 6 + Math.random() * 6,
+      alpha: 0.55
+    });
+  }
+
+  // 段差（減速帯）判定
+  bumps.forEach((b) => {
+    if (b.cooldown > 0) b.cooldown -= dt;
+    const dist = Math.hypot(truck.x - b.x, truck.y - b.y);
+    if (dist < 42 && b.cooldown <= 0) {
+      b.cooldown = 1.2;
+      if (truck.speed > 210) {
+        const excess = (truck.speed - 210) / 330;
+        truck.bounceVel = 14 + excess * 16;
+        gameState.cameraShake = 10 + excess * 10;
+        sound.playBump();
+        floatingTexts.push({
+          x: truck.x,
+          y: truck.y + 35,
+          text: 'ガタンッ！段差衝撃！',
+          color: '#facc15',
+          life: 1.1
+        });
+        crewMembers.forEach((m) => {
+          if (m.alive) {
+            m.gauge = Math.min(100, m.gauge + 26 + excess * 34);
+          }
+        });
+      }
+    }
+  });
+
+  // 一般車（ハザード譲り車＆対向車）更新＆当たり判定
+  trafficCars.forEach((car) => {
+    const distToTruck = Math.hypot(truck.x - car.x, truck.y - car.y);
+    if (car.type === 'YIELD') {
+      if (distToTruck < 450 && !car.pulledOver) {
+        car.pulledOver = true;
+      }
+      if (car.pulledOver) {
+        car.pullProgress = Math.min(1, car.pullProgress + dt * 1.4);
+        car.speed = Math.max(0, car.speed - 180 * dt);
+        const targetOffset = -ROAD_HALF_WIDTH + 24;
+        const curOffset = -ROAD_HALF_WIDTH * 0.42 + (targetOffset - (-ROAD_HALF_WIDTH * 0.42)) * car.pullProgress;
+        car.baseX += car.dirX * car.speed * dt;
+        car.baseY += car.dirY * car.speed * dt;
+        car.x = car.baseX + car.rightVecX * curOffset;
+        car.y = car.baseY + car.rightVecY * curOffset;
+      } else {
+        car.baseX += car.dirX * car.speed * dt;
+        car.baseY += car.dirY * car.speed * dt;
+        car.x = car.baseX + car.rightVecX * (-ROAD_HALF_WIDTH * 0.42);
+        car.y = car.baseY + car.rightVecY * (-ROAD_HALF_WIDTH * 0.42);
+      }
+    } else if (car.type === 'ONCOMING') {
+      if (distToTruck < 950) {
+        car.x += car.dirX * car.speed * dt;
+        car.y += car.dirY * car.speed * dt;
+      }
+    }
+
+    // 接触判定
+    if (distToTruck < 46) {
+      truck.speed *= 0.45;
+      gameState.cameraShake = 14;
+      sound.playBump();
+      const pushX = truck.x - car.x;
+      const pushY = truck.y - car.y;
+      const len = Math.hypot(pushX, pushY) || 1;
+      truck.x += (pushX / len) * 18;
+      truck.y += (pushY / len) * 18;
+      crewMembers.forEach((m) => {
+        if (m.alive) m.gauge = Math.min(100, m.gauge + 24);
+      });
+      floatingTexts.push({
+        x: truck.x,
+        y: truck.y + 40,
+        text: '接触注意！！',
+        color: '#f87171',
+        life: 1.0
+      });
+    }
+  });
+
+  // 歩行者の更新＆接触時の怒り吹き出し
+  pedestrians.forEach((p) => {
+    if (p.angryTimer > 0) p.angryTimer -= dt;
+    if (p.hitCooldown > 0) p.hitCooldown -= dt;
+
+    const dist = Math.hypot(truck.x - p.x, truck.y - p.y);
+    if (dist > 140 && p.angryTimer <= 0) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+
+    if (dist < 36 && p.hitCooldown <= 0) {
+      p.angryTimer = 3.2;
+      p.hitCooldown = 3.5;
+      truck.speed *= 0.6;
+      gameState.cameraShake = 10;
+      sound.playAngry();
+      crewMembers.forEach((m) => {
+        if (m.alive) m.gauge = Math.min(100, m.gauge + 15);
+      });
+    }
+  });
+
+  // 荷台団員3人の遠心力ゲージ物理
+  const absG = Math.abs(truck.lateralG);
+  const safeThreshold = 0.72; // 適度に粘り強く踏ん張れる閾値
+  let aliveCount = 0;
+
+  crewMembers.forEach((m) => {
+    if (!m.alive) return;
+    aliveCount++;
+
+    // 外側に振られる傾き表現
+    const targetLean = Math.max(-14, Math.min(14, -truck.lateralG * 9));
+    m.leanX += (targetLean - m.leanX) * Math.min(1, dt * 12);
+
+    if (absG > safeThreshold) {
+      const overG = absG - safeThreshold;
+      // 外側位置の団員ほど少し遠心力が強くかかる
+      const posFactor = (m.slotX * truck.lateralG < 0) ? 1.15 : 0.92;
+      m.gauge += overG * 46 * posFactor * dt;
+    } else {
+      // 安全運転中は踏ん張り回復
+      m.gauge = Math.max(0, m.gauge - 18 * dt);
+    }
+
+    // 限界突破で振り落とされる！
+    if (m.gauge >= 100) {
+      m.gauge = 100;
+      m.alive = false;
+      aliveCount--;
+      sound.playFall();
+      gameState.cameraShake = 15;
+
+      const ejectDir = truck.lateralG >= 0 ? -1 : 1;
+      fallenCrewAnim.push({
+        x: truck.x + rightX * (m.slotX + ejectDir * 18),
+        y: truck.y + rightY * (m.slotX + ejectDir * 18),
+        vx: rightX * ejectDir * 150 + truck.vx * 0.4,
+        vy: rightY * ejectDir * 150 + truck.vy * 0.4,
+        rot: 0,
+        color: m.color,
+        name: m.name,
+        life: 2.2
+      });
+
+      triggerFallWipeAnimation(m.name, aliveCount);
+    }
+  });
+
+  updateCrewHUD();
+
+  // 全員落ちたらゲームオーバー
+  if (aliveCount === 0) {
+    endGame(false, '荷台の団員が全員振り落とされてしまった…！');
+    return;
+  }
+
+  // エフェクト更新
+  tireSmokes.forEach((s) => {
+    s.r += 16 * dt;
+    s.alpha -= 0.7 * dt;
+  });
+  tireSmokes = tireSmokes.filter((s) => s.alpha > 0);
+
+  fallenCrewAnim.forEach((f) => {
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.vx *= Math.pow(0.3, dt);
+    f.vy *= Math.pow(0.3, dt);
+    f.rot += 10 * dt;
+    f.life -= dt;
+  });
+  fallenCrewAnim = fallenCrewAnim.filter((f) => f.life > 0);
+
+  floatingTexts.forEach((ft) => {
+    ft.y += 28 * dt;
+    ft.life -= dt;
+  });
+  floatingTexts = floatingTexts.filter((ft) => ft.life > 0);
+
+  // 残り距離＆ナビ表示更新
+  const totalDist = window.ACTUAL_COURSE_LENGTH || 10000;
+  const distToGoal = Math.hypot(truck.x - window.GOAL_POS.x, truck.y - window.GOAL_POS.y);
+  const remainingMeters = Math.max(0, Math.round((totalDist - gameState.distanceTraveled) / 10));
+
+  document.getElementById('distRemaining').textContent = remainingMeters;
+  document.getElementById('speedDisplay').textContent = Math.round(truck.speed * 0.16);
+  const mins = Math.floor(gameState.timeLeft / 60);
+  const secs = (gameState.timeLeft % 60).toFixed(1).padStart(4, '0');
+  document.getElementById('timerDisplay').textContent = `${mins}:${secs}`;
+
+  // 隊長の残距離掛け声チェック
+  const milestones = [800, 600, 400, 200, 100];
+  milestones.forEach((ms) => {
+    if (remainingMeters <= ms && gameState.lastCalloutMilestone > ms) {
+      gameState.lastCalloutMilestone = ms;
+      if (ms === 100) {
+        triggerChiefCallout('「現場まであと100m！火の手が見えてきたぞ！」');
+      } else {
+        triggerChiefCallout(`「現場まであと${ms}m！団員を振り落とすなよ！」`);
+      }
+    }
+  });
+
+  // 次の交差点ナビゲーション更新
+  updateNavigationBanner(closestSeg);
+
+  // ゴール判定
+  if (distToGoal < 120 || remainingMeters <= 0) {
+    endGame(true, '火災現場へ無事到着！消火活動を開始する！');
+  }
+}
+
+function updateNavigationBanner(currentSeg) {
+  const navIcon = document.getElementById('navIcon');
+  const navText = document.getElementById('navText');
+  const navBanner = document.getElementById('navBanner');
+
+  const distToTurn = Math.hypot(truck.x - currentSeg.endX, truck.y - currentSeg.endY);
+  const meters = Math.round(distToTurn / 10);
+
+  if (currentSeg.turn === 'GOAL') {
+    navIcon.textContent = '🔥';
+    navText.textContent = `火災現場まで直線あと ${meters}m！`;
+    navBanner.className = 'self-center bg-red-600/95 text-white border-2 border-yellow-300 rounded-2xl px-4 py-1.5 shadow-xl flex items-center gap-2 transition-all';
+  } else if (distToTurn < 550) {
+    if (currentSeg.turn === 'RIGHT') {
+      navIcon.textContent = '➡️';
+      navText.textContent = `あと ${meters}m で右折！減速準備！`;
+    } else {
+      navIcon.textContent = '⬅️';
+      navText.textContent = `あと ${meters}m で左折！減速準備！`;
+    }
+    navBanner.className = 'self-center bg-yellow-400 text-gray-950 border-2 border-red-600 rounded-2xl px-4 py-1.5 shadow-xl flex items-center gap-2 transition-all';
+  } else {
+    navIcon.textContent = '⬆️';
+    navText.textContent = `道なり直進（次の${currentSeg.turn === 'RIGHT' ? '右折' : '左折'}まで ${meters}m）`;
+    navBanner.className = 'self-center bg-amber-500/95 text-gray-950 border-2 border-white rounded-2xl px-4 py-1.5 shadow-xl flex items-center gap-2 transition-all';
+  }
+}
+
+function updateCrewHUD() {
+  const listEl = document.getElementById('crewHudList');
+  const countEl = document.getElementById('crewAliveCount');
+  if (!listEl || !countEl) return;
+
+  const aliveCount = crewMembers.filter((m) => m.alive).length;
+  countEl.textContent = aliveCount;
+
+  listEl.innerHTML = crewMembers.map((m) => {
+    if (!m.alive) {
+      return `
+        <div class="bg-gray-800/90 border border-gray-600 rounded-xl px-2 py-1 text-center opacity-50 w-14">
+          <div class="text-[10px] font-bold text-gray-400">${m.name}</div>
+          <div class="text-xs font-black text-red-400">落下</div>
+        </div>
+      `;
+    }
+    const pct = Math.round(m.gauge);
+    const barColor = pct > 75 ? 'bg-red-500' : pct > 45 ? 'bg-amber-400' : 'bg-emerald-400';
+    return `
+      <div class="bg-gray-800/90 border border-gray-500 rounded-xl px-2 py-1 text-center w-14">
+        <div class="text-[10px] font-bold text-white">${m.name}</div>
+        <div class="w-full h-2 bg-gray-700 rounded-full overflow-hidden mt-1">
+          <div class="h-full ${barColor} transition-all duration-75" style="width: ${pct}%"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function endGame(isWin, message) {
+  gameState.mode = 'RESULT';
+  sound.stopSiren();
+
+  document.getElementById('hudTop').classList.add('hidden');
+  document.getElementById('hudBottom').classList.add('hidden');
+  document.getElementById('resultScreen').classList.remove('hidden');
+
+  const aliveCount = crewMembers.filter((m) => m.alive).length;
+  const mins = Math.floor(gameState.timeLeft / 60);
+  const secs = (gameState.timeLeft % 60).toFixed(1).padStart(4, '0');
+
+  document.getElementById('resultBadge').textContent = isWin ? 'MISSION COMPLETE' : 'MISSION FAILED';
+  document.getElementById('resultTitle').textContent = isWin ? '🔥 火災現場に到着！' : '🚨 出動失敗…';
+  document.getElementById('resultDesc').textContent = message;
+  document.getElementById('resCrew').textContent = `${aliveCount} / 3 人`;
+  document.getElementById('resTime').textContent = isWin ? `${mins}:${secs}` : '0:00.0';
+
+  let rank = 'C ランク';
+  if (!isWin) {
+    rank = 'D ランク（再挑戦）';
+  } else if (aliveCount === 3 && gameState.timeLeft >= 95) {
+    rank = 'S ランク（伝説の機関員）';
+  } else if (aliveCount === 3) {
+    rank = 'A ランク（完璧な連携）';
+  } else if (aliveCount === 2) {
+    rank = 'B ランク（現場到着）';
+  }
+  document.getElementById('resRank').textContent = rank;
+}
+
+// ==========================================
+// 8. 描画処理（消防車・屯所・街並み・団員）
+// ==========================================
+function drawFireStation() {
+  // スタート地点の「消防団 屯所」
+  ctx.save();
+  ctx.translate(0, 10);
+
+  // 屯所敷地舗装
+  ctx.fillStyle = '#374151';
+  ctx.fillRect(-165, -90, 330, 180);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-165, -90, 330, 180);
+
+  // 左側の詰所建物
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-155, -70, 95, 130);
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-155, -70, 95, 130);
+
+  // 車庫の赤白シャッター枠
+  ctx.fillStyle = '#7f1d1d';
+  ctx.fillRect(-45, -75, 90, 145);
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-45, -75, 90, 145);
+
+  // 看板（Canvas反転補正して正しく文字描画）
+  ctx.save();
+  ctx.translate(-108, 25);
+  ctx.scale(1, -1);
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(-42, -14, 84, 28);
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-42, -14, 84, 28);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 11px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🚒 消防団 屯所', 0, 0);
+  ctx.restore();
+
+  // イントロ中の駆け寄り団員アニメーション
+  if (gameState.mode === 'INTRO') {
+    const t = gameState.introTimer;
+    const offsets = [
+      { startX: -100, startY: 20, targetX: -12, targetY: 22, boardTime: 0.7 },
+      { startX: -105, startY: -5, targetX: 0,   targetY: 14, boardTime: 1.3 },
+      { startX: -100, startY: -30, targetX: 12, targetY: 22, boardTime: 1.9 }
+    ];
+    offsets.forEach((o, i) => {
+      if (!gameState.introCrewBoarded[i]) {
+        const p = Math.min(1, Math.max(0, t / o.boardTime));
+        const px = o.startX + (o.targetX - o.startX) * p;
+        const py = o.startY + (o.targetY - o.startY) * p + Math.abs(Math.sin(p * Math.PI * 6)) * 4;
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  }
+
+  ctx.restore();
+}
+
+function drawFireTruck() {
+  ctx.save();
+  ctx.translate(truck.x, truck.y);
+  // ワールド座標(angle: +で時計回り)をCanvas(scale(1,-1))上で時計回りに描画するため -truck.angle
+  ctx.rotate(-truck.angle);
+
+  const scale = 1 + truck.bounceZ * 0.015;
+  ctx.scale(scale, scale);
+
+  // 車体影
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  ctx.beginPath();
+  ctx.roundRect(-24, -44, 48, 92, 10);
+  ctx.fill();
+
+  // 前輪（右ハンドル steerInput > 0 でタイヤ先端も時計回り = -steerInput に傾く）
+  [-21, 21].forEach((wx) => {
+    ctx.save();
+    ctx.translate(wx, 25);
+    ctx.rotate(-truck.steerInput * 0.45);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(-4, -9, 8, 18);
+    ctx.restore();
+  });
+
+  // 後輪
+  [-21, 21].forEach((wx) => {
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(wx - 4, -30, 8, 20);
+  });
+
+  // 消防車ボディ（真紅）
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.roundRect(-20, -40, 40, 84, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#fca5a5';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 白ストライプライン
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(-20, 4, 40, 6);
+
+  // 運転席キャビン＆フロントガラス
+  ctx.fillStyle = '#991b1b';
+  ctx.beginPath();
+  ctx.roundRect(-18, 12, 36, 28, 6);
+  ctx.fill();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.roundRect(-15, 24, 30, 12, 4);
+  ctx.fill();
+
+  // ヘッドライトビーム
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(-14, 44);
+  ctx.lineTo(-34, 155);
+  ctx.lineTo(34, 155);
+  ctx.lineTo(14, 44);
+  ctx.closePath();
+  ctx.fill();
+
+  // 荷台デッキ（ステップ＆手すり）
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(-17, -36, 34, 36);
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(-17, -36, 34, 36);
+
+  // 赤色回転灯（点滅）
+  const flash = Math.sin(performance.now() * 0.018) > 0;
+  ctx.fillStyle = flash ? '#ff2a2a' : '#7f1d1d';
+  ctx.beginPath();
+  ctx.arc(0, 16, 6, 0, Math.PI * 2);
+  ctx.fill();
+  if (flash) {
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 16, 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 荷台の団員3人描画
+  crewMembers.forEach((m, idx) => {
+    if (!m.alive) return;
+    if (gameState.mode === 'INTRO' && !gameState.introCrewBoarded[idx]) return;
+
+    ctx.save();
+    ctx.translate(m.slotX + m.leanX, m.slotY);
+
+    // 防火衣の体
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // ヘルメット
+    ctx.fillStyle = m.color;
+    ctx.beginPath();
+    ctx.arc(0, 1, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 頭上の個別遠心力ゲージ（画面上で水平に読みやすいよう逆回転）
+    ctx.translate(0, 14);
+    ctx.rotate(truck.angle - gameState.camAngle);
+    ctx.scale(1, -1);
+
+    const barW = 24;
+    const barH = 4;
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
+    ctx.fillRect(-barW / 2 - 1, -barH / 2 - 1, barW + 2, barH + 2);
+    const ratio = Math.min(1, m.gauge / 100);
+    ctx.fillStyle = ratio > 0.75 ? '#ef4444' : ratio > 0.45 ? '#facc15' : '#4ade80';
+    ctx.fillRect(-barW / 2, -barH / 2, barW * ratio, barH);
+
+    ctx.restore();
+  });
+
+  ctx.restore();
+}
+
+function draw() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  // 背景（街の地面ベース）
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+
+  // 画面を車体中心視点（消防車が常に画面中央下寄りで上を向き、周りの道が回転）へ変換
+  const shakeX = gameState.cameraShake > 0 ? (Math.random() - 0.5) * gameState.cameraShake : 0;
+  const shakeY = gameState.cameraShake > 0 ? (Math.random() - 0.5) * gameState.cameraShake : 0;
+
+  ctx.translate(width * 0.5 + shakeX, height * 0.68 + shakeY);
+  ctx.scale(1, -1); // +Y を画面上向きにする
+  // camAngle > 0（右旋回）のとき、道路背景は反時計回り（+camAngle）に回転する
+  ctx.rotate(gameState.camAngle);
+  ctx.translate(-truck.x, -truck.y);
+
+  // 1. 歩道（道路の外枠）
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#6b7280';
+  ctx.lineWidth = (ROAD_HALF_WIDTH + 28) * 2;
+  ctx.beginPath();
+  roadSegments.forEach((seg, i) => {
+    if (i === 0) ctx.moveTo(seg.startX, seg.startY);
+    ctx.lineTo(seg.endX, seg.endY);
+  });
+  ctx.stroke();
+
+  // 2. アスファルト道路本体
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = ROAD_HALF_WIDTH * 2;
+  ctx.beginPath();
+  roadSegments.forEach((seg, i) => {
+    if (i === 0) ctx.moveTo(seg.startX, seg.startY);
+    ctx.lineTo(seg.endX, seg.endY);
+  });
+  ctx.stroke();
+
+  // 道路中央線（黄色破線）
+  ctx.save();
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([28, 24]);
+  ctx.beginPath();
+  roadSegments.forEach((seg, i) => {
+    if (i === 0) ctx.moveTo(seg.startX, seg.startY);
+    ctx.lineTo(seg.endX, seg.endY);
+  });
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. 交差点の右左折路面矢印ナビ
+  turnPrompts.forEach((tp) => {
+    ctx.save();
+    ctx.translate(tp.x - tp.dirX * 130, tp.y - tp.dirY * 130);
+    ctx.rotate(-tp.angle);
+
+    ctx.fillStyle = 'rgba(251, 211, 141, 0.9)';
+    ctx.beginPath();
+    if (tp.turn === 'RIGHT') {
+      // 右折矢印（ローカル +X 方向へ折れる）
+      ctx.moveTo(-7, -36);
+      ctx.lineTo(-7, 12);
+      ctx.lineTo(26, 12);
+      ctx.lineTo(26, 26);
+      ctx.lineTo(54, 4);
+      ctx.lineTo(26, -18);
+      ctx.lineTo(26, -4);
+      ctx.lineTo(7, -4);
+      ctx.lineTo(7, -36);
+    } else {
+      // 左折矢印（ローカル -X 方向へ折れる）
+      ctx.moveTo(7, -36);
+      ctx.lineTo(7, 12);
+      ctx.lineTo(-26, 12);
+      ctx.lineTo(-26, 26);
+      ctx.lineTo(-54, 4);
+      ctx.lineTo(-26, -18);
+      ctx.lineTo(-26, -4);
+      ctx.lineTo(-7, -4);
+      ctx.lineTo(-7, -36);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 4. 消防団 屯所（スタート地点）
+  drawFireStation();
+
+  // 5. 段差（減速帯）
+  bumps.forEach((b) => {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(-b.angle);
+    for (let x = -ROAD_HALF_WIDTH + 10; x < ROAD_HALF_WIDTH - 10; x += 24) {
+      ctx.fillStyle = (Math.floor(x / 24) % 2 === 0) ? '#ecc94b' : '#1a202c';
+      ctx.fillRect(x, -8, 14, 16);
+    }
+    ctx.restore();
+  });
+
+  // 6. ゴール火災現場エリア
+  if (window.GOAL_POS) {
+    ctx.save();
+    ctx.translate(window.GOAL_POS.x, window.GOAL_POS.y);
+    const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.12;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 95 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 75, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 燃え盛る火事場エフェクト
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + performance.now() * 0.002;
+      const fx = Math.cos(ang) * 35;
+      const fy = Math.sin(ang) * 35 + 25;
+      ctx.fillStyle = i % 2 === 0 ? '#f97316' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 18 + Math.sin(performance.now() * 0.015 + i) * 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 7. 一般車（対向車＆ハザード譲り車）
+  // 自然なペースのハザード点滅周期（約1.3Hz）
+  const hazardOn = Math.floor(performance.now() / 420) % 2 === 0;
+
+  trafficCars.forEach((car) => {
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(-car.angle);
+
+    ctx.fillStyle = car.color;
+    ctx.beginPath();
+    ctx.roundRect(-16, -28, 32, 56, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // フロントガラス
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-13, 6, 26, 12);
+
+    if (car.type === 'ONCOMING') {
+      // 対向車ヘッドライト
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-13, 25, 6, 4);
+      ctx.fillRect(7, 25, 6, 4);
+    } else if (car.type === 'YIELD' && car.pulledOver && hazardOn) {
+      // ハザードランプ（前後左右のオレンジ点滅）
+      ctx.fillStyle = '#f59e0b';
+      [[-15, 25], [11, 25], [-15, -28], [11, -28]].forEach(([hx, hy]) => {
+        ctx.beginPath();
+        ctx.arc(hx + 2, hy + 1.5, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.restore();
+  });
+
+  // 8. 歩行者＆怒り吹き出し
+  pedestrians.forEach((p) => {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    ctx.fillStyle = p.shirtColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath();
+    ctx.arc(0, 1, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (p.angryTimer > 0) {
+      ctx.rotate(-gameState.camAngle);
+      ctx.scale(1, -1);
+      ctx.translate(0, -28);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(-62, -16, 124, 28, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '900 12px "M PLUS Rounded 1c", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('💢 いてえじゃねえか！', 0, -2);
+    }
+    ctx.restore();
+  });
+
+  // 9. 建物
+  buildings.forEach((b) => {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+  });
+
+  // 10. ドリフト白煙
+  tireSmokes.forEach((s) => {
+    ctx.fillStyle = `rgba(226, 232, 240, ${s.alpha})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 11. 振り落とされて道路に転がる団員アニメーション
+  fallenCrewAnim.forEach((f) => {
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(f.rot);
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = f.color;
+    ctx.beginPath();
+    ctx.arc(0, 3, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 12. 消防車本体＆荷台団員
+  drawFireTruck();
+
+  // 13. フローティングテキスト
+  floatingTexts.forEach((ft) => {
+    ctx.save();
+    ctx.translate(ft.x, ft.y);
+    ctx.rotate(-gameState.camAngle);
+    ctx.scale(1, -1);
+    ctx.font = '900 16px "M PLUS Rounded 1c", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#111827';
+    ctx.fillText(ft.text, 1.5, 1.5);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, 0, 0);
+    ctx.restore();
+  });
+
+  ctx.restore();
+}
+
+// ==========================================
+// 9. イベント登録＆メインゲームループ
+// ==========================================
+document.getElementById('startBtn').addEventListener('click', startIntroSequence);
+document.getElementById('retryBtn').addEventListener('click', startIntroSequence);
+document.getElementById('skipIntroBtn').addEventListener('click', beginPlayingFromIntro);
+
+let lastTimestamp = performance.now();
+function gameLoop(now) {
+  const dt = Math.min(0.05, (now - lastTimestamp) / 1000);
+  lastTimestamp = now;
+
+  update(dt);
+  draw();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// 初期背景描画のためにコース一度生成してループ開始
+resetGameVariables();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
